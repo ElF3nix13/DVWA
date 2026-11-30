@@ -1,0 +1,152 @@
+name: DevSecOps Pipeline (PAI-4)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  static-analysis:
+    name: Build & Static Security (SAST, SCA, IaC)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: SAST - Semgrep
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+            semgrep scan --config=auto --json -o /src/semgrep-report.json /src
+          if grep -q '"severity": "ERROR"' semgrep-report.json; then
+            echo "::warning::SAST detectó vulnerabilidades críticas/altas (modo aviso)."
+            exit 1
+          fi
+
+      - name: SCA - Trivy (Dependencias)
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" aquasec/trivy:latest \
+            fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format json --output /src/trivy-report.json /src
+
+      - name: IaC - Checkov
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" bridgecrew/checkov:latest \
+            -d /src --output json > checkov-report.json
+
+      - name: Guardar informes estáticos como artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-reports
+          path: |
+            semgrep-report.json
+            trivy-report.json
+            checkov-report.json
+
+  dast-analysis:
+    name: Staging & DAST (OWASP ZAP)
+    needs: static-analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Construir y levantar app vulnerable en Docker (Staging local)
+        run: |
+          docker build -t vulnerable-app:staging .
+          docker run -d --name app-staging -p 3000:3000 vulnerable-app:staging
+          for i in $(seq 1 30); do
+            if curl -s http://localhost:3000 >/dev/null; then
+              echo "Aplicación lista en http://localhost:3000"
+              break
+            fi
+            sleep 2
+          done
+
+      - name: DAST - Ejecutar OWASP ZAP contra localhost
+        id: zap_scan
+        continue-on-error: true
+        run: |
+          chmod 777 "${{ github.workspace }}"
+          docker run --rm --network host \
+            -v "${{ github.workspace }}:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-full-scan.py -t http://localhost:3000 -m 2 -x zap-report.xml
+
+      - name: Detener contenedor de staging
+        if: always()
+        run: docker rm -f app-staging || true
+
+      - name: Guardar informe DAST como artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-report
+          path: zap-report.xml
+
+      - name: Quality Gate (Bloqueante)
+        run: |
+          if [ ! -f zap-report.xml ]; then
+            echo "::error::No se generó zap-report.xml"
+            exit 1
+          fi
+          HIGH_COUNT=$(grep -c "<riskcode>3</riskcode>" zap-report.xml || true)
+          MED_COUNT=$(grep -c "<riskcode>2</riskcode>" zap-report.xml || true)
+          echo "Alertas ZAP -> Altas: $HIGH_COUNT | Medias: $MED_COUNT"
+          # Bloquea el pipeline si hay al menos 1 vulnerabilidad alta
+          if [ "$HIGH_COUNT" -ge 1 ]; then
+            echo "::error::Quality Gate FALLIDO: Se detectaron $HIGH_COUNT vulnerabilidades de riesgo ALTO."
+            exit 1
+          fi
+
+  upload-defectdojo:
+    name: Enviar informes a DefectDojo
+    needs: [ static-analysis, dast-analysis ]
+    if: always()
+    runs-on: ubuntu-latest # Cambia a self-hosted si DefectDojo corre solo en tu PC local
+    steps:
+      - name: Descargar todos los informes
+        uses: actions/download-artifact@v4
+        with:
+          path: reports
+
+      - name: Reimportar informes en DefectDojo vía API
+        env:
+          DD_URL: ${{ secrets.DEFECTDOJO_URL }}
+          DD_TOKEN: ${{ secrets.DEFECTDOJO_TOKEN }}
+          DD_ENGAGEMENT: ${{ secrets.DEFECTDOJO_ENGAGEMENT_ID }}
+        run: |
+          upload_report() {
+            SCAN_TYPE="$1"
+            FILE_PATH="$2"
+            if [ -f "$FILE_PATH" ]; then
+              echo "Subiendo $SCAN_TYPE ($FILE_PATH)..."
+              curl --fail -X POST "${DD_URL}/api/v2/reimport-scan/" \
+                -H "Authorization: Token ${DD_TOKEN}" \
+                -F "engagement=${DD_ENGAGEMENT}" \
+                -F "scan_type=${SCAN_TYPE}" \
+                -F "active=true" \
+                -F "verified=false" \
+                -F "file=@${FILE_PATH}"
+            else
+              echo "Aviso: no se encontró $FILE_PATH"
+            fi
+          }
+
+          upload_report "Semgrep JSON Report" "reports/static-reports/semgrep-report.json"
+          upload_report "Trivy Scan"          "reports/static-reports/trivy-report.json"
+          upload_report "Checkov Scan"        "reports/static-reports/checkov-report.json"
+          upload_report "ZAP Scan"            "reports/dast-report/zap-report.xml"
+
+  deploy-production:
+    name: Desplegar en Producción
+    needs: dast-analysis
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Despliegue en producción
+        run: echo "Todos los Quality Gates superados. Desplegando versión segura..."

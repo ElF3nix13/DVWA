@@ -27,8 +27,9 @@ jobs:
       - name: SCA - Trivy (Dependencias)
         continue-on-error: true
         run: |
-          docker run --rm -v "${{ github.workspace }}:/src" aquasec/trivy:latest \
-            fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+          docker build  -t vulnerable-app:sca .
+          docker run --rm -v "${{ github.workspace }}:/src" aquasec/trivy:latest image\
+            --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
             --format json --output /src/trivy-report.json /src
 
       - name: IaC - Checkov
@@ -58,7 +59,7 @@ jobs:
       - name: Construir y levantar app vulnerable en Docker (Staging local)
         run: |
           docker build -t vulnerable-app:staging .
-          docker run -d --name app-staging -p 3000:3000 vulnerable-app:staging
+          docker run -d --name app-staging -p 3000:80 vulnerable-app:staging
           for i in $(seq 1 30); do
             if curl -s http://localhost:3000 >/dev/null; then
               echo "Aplicación lista en http://localhost:3000"

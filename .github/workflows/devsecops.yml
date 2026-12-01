@@ -9,7 +9,7 @@ on:
 jobs:
   static-analysis:
     name: Build & Static Security (SAST, SCA, IaC)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - name: Descargar código
         uses: actions/checkout@v4

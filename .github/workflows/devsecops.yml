@@ -125,7 +125,7 @@ jobs:
             FILE_PATH="$2"
             if [ -f "$FILE_PATH" ]; then
               echo "Subiendo $SCAN_TYPE ($FILE_PATH)..."
-              curl --fail -X POST "${DD_URL}/api/v2/reimport-scan/" \
+              curl --fail -X POST "${DD_URL}/api/v2/import-scan/" \
                 -H "Authorization: Token ${DD_TOKEN}" \
                 -F "engagement=${DD_ENGAGEMENT}" \
                 -F "scan_type=${SCAN_TYPE}" \

@@ -28,9 +28,12 @@ jobs:
         continue-on-error: true
         run: |
           docker build  -t vulnerable-app:sca .
-          docker run --rm -v "${{ github.workspace }}:/src" aquasec/trivy:latest image\
+          docker run --rm \ 
+            -v /var/run/docker.sock:var/run/docker.sock \
+            -v "${{ github.workspace }}:/src" \
+            aquasec/trivy:latest image\
             --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
-            --format json --output /src/trivy-report.json /src
+            --format json --output /src/trivy-report.json vulnerable-app.sca
 
       - name: IaC - Checkov
         continue-on-error: true

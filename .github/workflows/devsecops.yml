@@ -101,9 +101,9 @@ jobs:
           HIGH_COUNT=$(grep -c "<riskcode>3</riskcode>" zap-report.xml || true)
           MED_COUNT=$(grep -c "<riskcode>2</riskcode>" zap-report.xml || true)
           echo "Alertas ZAP -> Altas: $HIGH_COUNT | Medias: $MED_COUNT"
-          # Bloquea el pipeline si hay al menos 1 vulnerabilidad alta
-          if [ "$HIGH_COUNT" -ge 1 ]; then
-            echo "::error::Quality Gate FALLIDO: Se detectaron $HIGH_COUNT vulnerabilidades de riesgo ALTO."
+          # Bloquea el pipeline si hay al menos 1 vulnerabilidad media
+          if [ "$MED_COUNT" -ge 1 ]; then
+            echo "::error::Quality Gate FALLIDO: Se detectaron $MED_COUNT vulnerabilidades de riesgo MEDIO."
             exit 1
           fi
 
